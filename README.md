@@ -1,6 +1,6 @@
 # labrea
 
-Keep secrets off disk.
+Keep secrets off disk/plaintext.
 
 labrea stores API keys, tokens and AWS credentials in the macOS Keychain,
 encrypted to a key in the Mac's Secure Enclave. A menu bar app manages them;
