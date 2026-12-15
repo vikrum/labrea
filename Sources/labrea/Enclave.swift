@@ -19,47 +19,32 @@ import LocalAuthentication
 /// info: "labrea v1 " + name), and the key name is also the AES-GCM associated data,
 /// so a ciphertext can't be moved to another name.
 enum Enclave {
-    static let service = "labrea-enclave"
+    private static let service = "labrea-enclave"
     private static let magic: [UInt8] = [0x00, 0x4C, 0x42, 0x01]
     private static let publicKeyLength = 65
 
-    struct Failure: LocalizedError {
-        let message: String
-        init(_ message: String) { self.message = message }
-        var errorDescription: String? { message }
-    }
-
-    /// Debug builds running unattended tests use a separate key without the
-    /// user-presence requirement. Release builds don't contain this.
-    private static var unattendedDebug: Bool {
-        #if DEBUG
-        return ProcessInfo.processInfo.environment["LABREA_DEBUG_SKIP_AUTH"] == "1"
-        #else
-        return false
-        #endif
-    }
+    /// Unattended debug tests use a separate key without the user-presence requirement.
+    private static var unattendedDebug: Bool { TouchID.skippedForDebugTests }
 
     private static var account: String { unattendedDebug ? "key-v1-debug" : "key-v1" }
 
-    static func isEncrypted(_ data: Data) -> Bool { data.starts(with: magic) }
-
     // MARK: key
 
-    /// Loads the enclave key, creating it on first use. Passing an LAContext that
-    /// has already been evaluated lets the decryption reuse that Touch ID approval.
+    /// Loads the enclave key, creating it on first use. An evaluated LAContext lets
+    /// the Secure Enclave accept that Touch ID approval instead of prompting again.
     private static func privateKey(context: LAContext?) throws -> SecureEnclave.P256.KeyAgreement.PrivateKey {
         if let handle = try Keychain.getData(account, service: service) {
             return try SecureEnclave.P256.KeyAgreement.PrivateKey(
                 dataRepresentation: handle, authenticationContext: context)
         }
         guard SecureEnclave.isAvailable else {
-            throw Failure("this Mac has no Secure Enclave (Apple silicon or a T2 chip is required)")
+            throw LabreaError("this Mac has no Secure Enclave (Apple silicon or a T2 chip is required)")
         }
         var error: Unmanaged<CFError>?
         let flags: SecAccessControlCreateFlags = unattendedDebug ? [.privateKeyUsage] : [.privateKeyUsage, .userPresence]
         guard let access = SecAccessControlCreateWithFlags(
             nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, &error) else {
-            throw Failure("could not create access control: \(error?.takeRetainedValue().localizedDescription ?? "unknown")")
+            throw LabreaError("could not create access control: \(error?.takeRetainedValue().localizedDescription ?? "unknown")")
         }
         let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
         do {
@@ -81,24 +66,32 @@ enum Enclave {
         let ephemeralPublic = ephemeral.publicKey.x963Representation
         let box = try AES.GCM.seal(Data(value.utf8), using: symmetricKey(shared, ephemeralPublic, name),
                                    authenticating: Data(name.utf8))
-        guard let combined = box.combined else { throw Failure("encryption failed for \(name)") }
+        guard let combined = box.combined else { throw LabreaError("encryption failed for \(name)") }
         return Data(magic) + ephemeralPublic + combined
     }
 
-    /// Decrypts in the Secure Enclave. Without an evaluated `context`, the Secure
-    /// Enclave shows its own Touch ID prompt.
-    static func open(_ data: Data, name: String, context: LAContext?) throws -> String {
-        guard isEncrypted(data), data.count > magic.count + publicKeyLength + 28 else {
-            throw Failure("\(name) is not stored in labrea's encrypted format")
+    /// Decrypts values in the Secure Enclave using one Touch ID approval. The key
+    /// handle is loaded once, however many values are opened.
+    struct Decryptor {
+        private let key: SecureEnclave.P256.KeyAgreement.PrivateKey
+
+        init(context: LAContext) throws {
+            key = try Enclave.privateKey(context: context)
         }
-        let body = Data(data.dropFirst(magic.count))
-        let ephemeralPublic = Data(body.prefix(publicKeyLength))
-        let peer = try P256.KeyAgreement.PublicKey(x963Representation: ephemeralPublic)
-        let shared = try privateKey(context: context).sharedSecretFromKeyAgreement(with: peer)
-        let box = try AES.GCM.SealedBox(combined: Data(body.dropFirst(publicKeyLength)))
-        let plain = try AES.GCM.open(box, using: symmetricKey(shared, ephemeralPublic, name),
-                                     authenticating: Data(name.utf8))
-        return String(decoding: plain, as: UTF8.self)
+
+        func open(_ data: Data, name: String) throws -> String {
+            guard data.starts(with: magic), data.count > magic.count + publicKeyLength + 28 else {
+                throw LabreaError("\(name) is not stored in labrea's encrypted format")
+            }
+            let body = Data(data.dropFirst(magic.count))
+            let ephemeralPublic = Data(body.prefix(publicKeyLength))
+            let peer = try P256.KeyAgreement.PublicKey(x963Representation: ephemeralPublic)
+            let shared = try key.sharedSecretFromKeyAgreement(with: peer)
+            let box = try AES.GCM.SealedBox(combined: Data(body.dropFirst(publicKeyLength)))
+            let plain = try AES.GCM.open(box, using: Enclave.symmetricKey(shared, ephemeralPublic, name),
+                                         authenticating: Data(name.utf8))
+            return String(decoding: plain, as: UTF8.self)
+        }
     }
 
     private static func symmetricKey(_ shared: SharedSecret, _ ephemeralPublic: Data, _ name: String) -> SymmetricKey {

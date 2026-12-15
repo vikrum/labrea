@@ -9,9 +9,14 @@ import LocalAuthentication
 /// "Use Password" fallback for when Touch ID is unavailable (lid closed, sensor
 /// locked out after failed attempts).
 enum TouchID {
-    struct Denied: LocalizedError {
-        let message: String
-        var errorDescription: String? { message }
+    /// Debug builds only: skip authentication so tests can run unattended.
+    /// Enclave also reads this to pick a key without the user-presence requirement.
+    static var skippedForDebugTests: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["LABREA_DEBUG_SKIP_AUTH"] == "1"
+        #else
+        return false
+        #endif
     }
 
     private final class Outcome: @unchecked Sendable {
@@ -28,7 +33,7 @@ enum TouchID {
         // Debug builds only, for automated tests. Release builds (what `make` installs)
         // do not contain this branch. A debug binary also has a different code
         // signature, so the keychain won't hand it items created by the installed app.
-        if ProcessInfo.processInfo.environment["LABREA_DEBUG_SKIP_AUTH"] == "1" {
+        if skippedForDebugTests {
             FileHandle.standardError.write(Data("labrea (debug build): skipping authentication\n".utf8))
             return LAContext()
         }
@@ -38,7 +43,7 @@ enum TouchID {
 
         var unavailable: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &unavailable) else {
-            throw Denied(message: "authentication unavailable: \(unavailable?.localizedDescription ?? "unknown reason")")
+            throw LabreaError("authentication unavailable: \(unavailable?.localizedDescription ?? "unknown reason")")
         }
 
         let outcome = Outcome()
@@ -52,9 +57,9 @@ enum TouchID {
 
         guard outcome.success else {
             if let error = outcome.error as? LAError, error.code == .userCancel || error.code == .systemCancel {
-                throw Denied(message: "authentication cancelled")
+                throw LabreaError("authentication cancelled")
             }
-            throw Denied(message: "authentication failed: \(outcome.error?.localizedDescription ?? "denied")")
+            throw LabreaError("authentication failed: \(outcome.error?.localizedDescription ?? "denied")")
         }
         return context
     }

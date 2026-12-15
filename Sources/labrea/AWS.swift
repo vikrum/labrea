@@ -14,11 +14,6 @@ enum AWS {
     static let secretAccessKey = "AWS_SECRET_ACCESS_KEY"
     static let sessionToken = "AWS_SESSION_TOKEN"
 
-    struct Problem: LocalizedError {
-        let message: String
-        init(_ message: String) { self.message = message }
-        var errorDescription: String? { message }
-    }
 
     static let usage = """
     usage:
@@ -214,9 +209,9 @@ enum AWS {
     /// for it from ~/.aws/credentials. A nil or empty token removes a stored one.
     static func save(profile: String, keyID: String, secret: String, token: String?) throws {
         guard isValidProfileName(profile) else {
-            throw Problem("'\(profile)' is not a valid profile name (letters, digits, - _ .)")
+            throw LabreaError("'\(profile)' is not a valid profile name (letters, digits, - _ .)")
         }
-        guard !keyID.isEmpty, !secret.isEmpty else { throw Problem("access key ID and secret are both required") }
+        guard !keyID.isEmpty, !secret.isEmpty else { throw LabreaError("access key ID and secret are both required") }
         var files = try Files.load()
         let keys = keyNames(for: profile)
         var values = [(keys.id, keyID), (keys.secret, secret)]
@@ -263,15 +258,15 @@ enum AWS {
     /// Reads keys from ~/.aws/credentials without changing anything.
     static func planImport(_ profiles: [String]) throws -> [ImportPlan] {
         let files = try Files.load()
-        guard files.credentialsExist else { throw Problem("\(files.credentialsURL.path) does not exist") }
+        guard files.credentialsExist else { throw LabreaError("\(files.credentialsURL.path) does not exist") }
         return try profiles.map { profile in
-            guard isValidProfileName(profile) else { throw Problem("'\(profile)' is not a valid profile name") }
+            guard isValidProfileName(profile) else { throw LabreaError("'\(profile)' is not a valid profile name") }
             guard files.credentials.body(of: profile) != nil else {
-                throw Problem("no [\(profile)] section in \(files.credentialsURL.path)")
+                throw LabreaError("no [\(profile)] section in \(files.credentialsURL.path)")
             }
             guard let id = files.credentials.value("aws_access_key_id", in: profile), !id.isEmpty,
                   let secret = files.credentials.value("aws_secret_access_key", in: profile), !secret.isEmpty else {
-                throw Problem("[\(profile)] in \(files.credentialsURL.path) has no aws_access_key_id/aws_secret_access_key")
+                throw LabreaError("[\(profile)] in \(files.credentialsURL.path) has no aws_access_key_id/aws_secret_access_key")
             }
             let token = files.credentials.value("aws_session_token", in: profile)
                 ?? files.credentials.value("aws_security_token", in: profile)
@@ -296,9 +291,9 @@ enum AWS {
     }
 
     private static func removeCommand(_ profiles: [String]) throws -> Int32 {
-        guard !profiles.isEmpty else { throw Problem(usage) }
+        guard !profiles.isEmpty else { throw LabreaError(usage) }
         let known = Set(overview(entries: try Vault.entries()).profiles.map(\.name))
-        for p in profiles where !known.contains(p) { throw Problem("labrea has no AWS profile '\(p)'") }
+        for p in profiles where !known.contains(p) { throw LabreaError("labrea has no AWS profile '\(p)'") }
         try TouchID.authorize("delete the AWS profile\(profiles.count == 1 ? "" : "s") \(profiles.joined(separator: ", "))")
         for p in profiles {
             try remove(profile: p)
@@ -316,13 +311,13 @@ enum AWS {
             func value() throws -> String {
                 if let eq = arg.firstIndex(of: "=") { return String(arg[arg.index(after: eq)...]) }
                 i += 1
-                guard i < args.count else { throw Problem("\(arg) needs a value\n\n\(usage)") }
+                guard i < args.count else { throw LabreaError("\(arg) needs a value\n\n\(usage)") }
                 return args[i]
             }
             switch arg {
             case _ where arg == "--profile" || arg.hasPrefix("--profile="): profile = try value()
             case _ where arg == "--prefix" || arg.hasPrefix("--prefix="): prefix = try value()
-            default: throw Problem("unknown option '\(arg)'\n\n\(usage)")
+            default: throw LabreaError("unknown option '\(arg)'\n\n\(usage)")
             }
             i += 1
         }
@@ -331,18 +326,18 @@ enum AWS {
 
         let known = Set(try Vault.entries().map(\.name))
         guard known.contains(p + accessKeyID), known.contains(p + secretAccessKey) else {
-            throw Problem("labrea has no \(p)\(accessKeyID) / \(p)\(secretAccessKey); "
+            throw LabreaError("labrea has no \(p)\(accessKeyID) / \(p)\(secretAccessKey); "
                           + "add the profile in the labrea app, or run `labrea aws import \(profile)`")
         }
 
-        let context = try TouchID.authorize("provide AWS credentials for \(label)")
+        let decryptor = try Enclave.Decryptor(context: TouchID.authorize("provide AWS credentials for \(label)"))
 
-        guard let id = try Vault.value(p + accessKeyID, context: context),
-              let secret = try Vault.value(p + secretAccessKey, context: context) else {
-            throw Problem("keychain is missing the value for \(p)\(accessKeyID) or \(p)\(secretAccessKey)")
+        guard let id = try Vault.value(p + accessKeyID, using: decryptor),
+              let secret = try Vault.value(p + secretAccessKey, using: decryptor) else {
+            throw LabreaError("keychain is missing the value for \(p)\(accessKeyID) or \(p)\(secretAccessKey)")
         }
         var output: [String: Any] = ["Version": 1, "AccessKeyId": id, "SecretAccessKey": secret]
-        if known.contains(p + sessionToken), let token = try Vault.value(p + sessionToken, context: context) {
+        if known.contains(p + sessionToken), let token = try Vault.value(p + sessionToken, using: decryptor) {
             output["SessionToken"] = token
         }
         var data = try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
@@ -357,11 +352,11 @@ enum AWS {
         for arg in args {
             switch arg {
             case "--no-write": write = false
-            case _ where arg.hasPrefix("-"): throw Problem("unknown option '\(arg)'\n\n\(usage)")
+            case _ where arg.hasPrefix("-"): throw LabreaError("unknown option '\(arg)'\n\n\(usage)")
             default: profiles.append(arg)
             }
         }
-        guard !profiles.isEmpty else { throw Problem(usage) }
+        guard !profiles.isEmpty else { throw LabreaError(usage) }
 
         // Check everything before asking for Touch ID or changing anything.
         let plans = try planImport(profiles)
