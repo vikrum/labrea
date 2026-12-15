@@ -4,6 +4,9 @@ BINDIR    ?= $(HOME)/.local/bin
 # Code-signing identity. "-" is ad-hoc. Ad-hoc signatures change on every rebuild,
 # so after a rebuild the keychain asks once per key ("Always Allow" fixes it).
 # Set SIGN_ID to a stable identity (e.g. "Apple Development: ...") to avoid that.
+# --options runtime enables the hardened runtime: it blocks DYLD_INSERT_LIBRARIES
+# and other ways of loading foreign code into labrea, which could otherwise read
+# its keychain items without Touch ID.
 SIGN_ID   ?= -
 
 .PHONY: all build app install uninstall run clean
@@ -18,7 +21,7 @@ app: build
 	mkdir -p $(APP)/Contents/MacOS
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
 	cp "$$(swift build -c release --show-bin-path)/labrea" $(APP)/Contents/MacOS/labrea
-	codesign --force --sign "$(SIGN_ID)" --identifier dev.labrea.app $(APP)
+	codesign --force --options runtime --sign "$(SIGN_ID)" --identifier dev.labrea.app $(APP)
 	@echo "built $(APP)"
 
 install: app
