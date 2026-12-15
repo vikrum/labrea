@@ -77,19 +77,19 @@ struct Ini {
         let text = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
         let temp = target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).labrea-\(getpid())")
         let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL, mode_t(mode & 0o600))
-        guard fd >= 0 else { throw AWS.Problem("could not create \(temp.path): \(String(cString: strerror(errno)))") }
+        guard fd >= 0 else { throw LabreaError("could not create \(temp.path): \(String(cString: strerror(errno)))") }
         let bytes = Array(text.utf8)
         let written = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
         let synced = fsync(fd) == 0
         close(fd)
         guard written == bytes.count, synced else {
             try? fm.removeItem(at: temp)
-            throw AWS.Problem("could not write \(temp.path)")
+            throw LabreaError("could not write \(temp.path)")
         }
         guard rename(temp.path, target.path) == 0 else {
             let reason = String(cString: strerror(errno))
             try? fm.removeItem(at: temp)
-            throw AWS.Problem("could not replace \(target.path): \(reason)")
+            throw LabreaError("could not replace \(target.path): \(reason)")
         }
     }
 }

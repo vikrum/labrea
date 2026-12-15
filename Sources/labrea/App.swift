@@ -165,7 +165,7 @@ final class VaultModel {
     func saveEnv(name: String, value: String) -> Bool {
         perform {
             if let profile = entry(named: name)?.profile {
-                throw AWS.Problem("\(name) belongs to the AWS profile \(profile); change it on the AWS tab")
+                throw LabreaError("\(name) belongs to the AWS profile \(profile); change it on the AWS tab")
             }
             try Vault.set(name, value: value)
         }

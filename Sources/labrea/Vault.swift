@@ -1,5 +1,11 @@
 import Foundation
-import LocalAuthentication
+
+/// The error for failures that only need a message.
+struct LabreaError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
 
 struct Entry: Codable, Identifiable, Equatable, Sendable {
     var name: String
@@ -88,7 +94,7 @@ enum Vault {
         let sealed = try Enclave.seal(value, name: name)
         try Keychain.setData(sealed, for: name)
         guard try Keychain.getData(name) == sealed else {
-            throw Problem.unknown("\(name) (the keychain did not keep the stored value)")
+            throw LabreaError("the keychain did not keep the value for \(name)")
         }
         try mutate { config in
             if let i = config.entries.firstIndex(where: { $0.name == name }) {
@@ -118,10 +124,8 @@ enum Vault {
         }
     }
 
-    /// Decrypts in the Secure Enclave. Pass the LAContext from `TouchID.authorize`
-    /// so the Secure Enclave reuses that approval instead of prompting again.
-    static func value(_ name: String, context: LAContext?) throws -> String? {
+    static func value(_ name: String, using decryptor: Enclave.Decryptor) throws -> String? {
         guard let data = try Keychain.getData(name) else { return nil }
-        return try Enclave.open(data, name: name, context: context)
+        return try decryptor.open(data, name: name)
     }
 }

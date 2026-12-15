@@ -54,7 +54,7 @@ enum Keychain {
         return result as? Data
     }
 
-    static func delete(_ account: String, service: String = service) throws {
+    static func delete(_ account: String) throws {
         let status = SecItemDelete(query(account, service: service) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw Failure(status: status)
