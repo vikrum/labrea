@@ -167,9 +167,12 @@ avoids this: `make install SIGN_ID="Apple Development: …"`.
   up-arrow history but is not written to the file. A leading space keeps any
   command out of history.
 - `scrub-zsh-history [-n] [file]`: removes matching entries already in the
-  file, using the same rules. `-n` lists them by line, date and first word
-  without printing the values. It takes zsh's history lock and aborts if the
-  file is rewritten while it runs.
+  file, using the same rules. `-n` lists only line numbers, dates and matching
+  rules. Before replacing the file, the scrubber takes both zsh's default
+  `.LOCK` and the file lock used by `HIST_FCNTL_LOCK`. It carries over entries
+  appended since the scan and aborts if the file no longer starts with the
+  snapshot. An incremental history write can be deferred while the lock is
+  busy. Keep other sessions open until the scrub finishes so they can retry.
 
 Matching is by pattern, so a secret with no recognizable name or prefix gets
 through.
@@ -190,6 +193,8 @@ Sources/labrea/
 ```
 
 - `swift build` produces an unhardened debug binary.
+- `zsh -f tests/zsh-history.zsh` checks the filter and scrubber using temporary
+  history files and isolated zsh sessions.
 - `LABREA_CONFIG_DIR`, `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE`
   redirect config files.
 - Debug builds only: `LABREA_DEBUG_SKIP_AUTH=1` skips Touch ID and uses a

@@ -5,11 +5,10 @@
 # usage: scrub-zsh-history [-n|--dry-run] [history-file]
 #
 # The history file defaults to $HISTFILE, then ~/.zsh_history. A dry run lists
-# the entries it would remove by line, date, rule and first word only, so the
-# secrets themselves are never printed.
+# the entries it would remove by line, date and rule only.
 #
 # Shells keep appending while this runs. The scan works on a snapshot; the
-# file is only replaced under zsh's own lock ($HISTFILE.LOCK), after checking
+# file is only replaced under both zsh locking schemes, after checking
 # that the snapshot is still an exact prefix of the file, with anything
 # appended since carried over. If zsh rewrote the file in the meantime the
 # scrub aborts and changes nothing.
@@ -18,7 +17,7 @@ emulate -R zsh
 setopt no_unset pipe_fail
 export LC_ALL=C          # treat the file as bytes
 umask 077                # temp files hold secrets until removed
-zmodload zsh/datetime zsh/stat
+zmodload zsh/datetime zsh/stat zsh/system || exit 1
 
 source ${0:A:h}/zsh-history-filter.zsh
 
@@ -46,7 +45,9 @@ work=$(mktemp -d "${file:h}/.${file:t}.scrub.XXXXXX") || die "cannot create temp
 lock=$file.LOCK
 have_lock=0
 cleanup() {
-  (( have_lock )) && rm -f -- $lock
+  if (( have_lock )) && [[ $lock -ef $work/lock ]]; then
+    rm -f -- $lock
+  fi
   rm -rf -- $work
 }
 trap cleanup EXIT
@@ -78,9 +79,7 @@ while (( i <= n )); do
     (( removed++ ))
     if (( dry_run )); then
       when=${ts:+$(strftime '%Y-%m-%d %H:%M' $ts)}
-      # First word only, cut at `=` so an inline `NAME=secret` shows just NAME.
-      word=${${${(z)cmd}[1]:-?}%%=*}
-      printf '%7d  %-16s  %-10s  %s …\n' $start "${when:--}" $REPLY ${word[1,24]}
+      printf '%7d  %-16s  %s\n' $start "${when:--}" "$REPLY"
     fi
   else
     kept+=("${(@)entry}")
@@ -102,23 +101,30 @@ else
   : > $work/clean
 fi || die "cannot write scrubbed copy"
 
-# --- swap it in under zsh's lock -------------------------------------------
+# --- swap it in under both zsh locks ---------------------------------------
 # zsh takes $HISTFILE.LOCK with link(2) and treats a lock older than 10s as
 # stale, so hold it only for the copy-and-rename below.
-print $$ > $work/lock
 for attempt in {1..100}; do
+  print $$ > $work/lock || die "cannot prepare history lock"
   ln -- $work/lock $lock 2>/dev/null && { have_lock=1; break }
   sleep 0.1
 done
 (( have_lock )) || die "history file is locked ($lock); try again"
+
+# HIST_FCNTL_LOCK writers lock the inode. Don't wait under the link lock.
+# Keep the descriptor open until exit and use child processes for file reads
+# because closing any descriptor for this inode in this shell drops the lock.
+zsystem flock -t 0 -f history_fd "$file" || die "cannot lock $file; try again"
+[[ /dev/fd/$history_fd -ef $file ]] || die "history file changed; try again"
 
 # (macOS `cmp -n` reports EOF when the shorter file ends at the limit, so
 # compare the file's first $size bytes instead.)
 head -c $size -- $file | cmp -s -- - $work/snap ||
   die "$file was rewritten during the scrub; nothing changed, run again"
 tail -c +$(( size + 1 )) -- $file >> $work/clean || die "cannot carry over new entries"
-chmod 600 $work/clean
+chmod 600 $work/clean || die "cannot secure scrubbed copy"
+[[ $lock -ef $work/lock && /dev/fd/$history_fd -ef $file ]] ||
+  die "history lock or file changed; try again"
 mv -f -- $work/clean $file || die "cannot replace $file"
 
-rm -f -- $lock; have_lock=0
 print -r -- "removed $removed entries from $file"
