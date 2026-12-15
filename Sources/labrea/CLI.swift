@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 
 enum CLI {
     static let usage = """
@@ -44,6 +45,13 @@ enum CLI {
             case "on", "enable", "activate": return try toggle(rest, active: true)
             case "off", "disable", "deactivate": return try toggle(rest, active: false)
             case "aws": return try AWS.run(rest)
+            #if DEBUG
+            case "debug-raw":
+                // Debug builds only: show what the keychain actually holds for a key.
+                guard let name = rest.first, let data = try Keychain.getData(name) else { return 1 }
+                print("\(data.count) bytes, encrypted=\(Enclave.isEncrypted(data)), head=\(data.prefix(12).map { String(format: "%02x", $0) }.joined())")
+                return 0
+            #endif
             case "app", "open": return openApp()
             case "help", "-h", "--help": print(usage); return 0
             default:
@@ -60,14 +68,14 @@ enum CLI {
 
     /// Collects values for the active keys. Keys whose value can't be read are
     /// reported on stderr and skipped, so one bad item doesn't block the rest.
-    private static func activeValues() throws -> (values: [(String, String)], inactive: [String], ok: Bool) {
+    private static func activeValues(context: LAContext) throws -> (values: [(String, String)], inactive: [String], ok: Bool) {
         var values: [(String, String)] = []
         var inactive: [String] = []
         var ok = true
         for entry in try Vault.entries() where entry.profile == nil {
             guard entry.active else { inactive.append(entry.name); continue }
             do {
-                if let value = try Vault.value(entry.name) {
+                if let value = try Vault.value(entry.name, context: context) {
                     values.append((entry.name, value))
                 } else {
                     fail("\(entry.name): no value in keychain, skipped")
@@ -108,8 +116,8 @@ enum CLI {
         let fish = shell == "fish"
 
         let count = try Vault.entries().filter { $0.active && $0.profile == nil }.count
-        try TouchID.authorize("export \(count) \(count == 1 ? "secret" : "secrets") into your shell")
-        let (values, inactive, ok) = try activeValues()
+        let context = try TouchID.authorize("export \(count) \(count == 1 ? "secret" : "secrets") into your shell")
+        let (values, inactive, ok) = try activeValues(context: context)
         var lines: [String] = []
         for (name, value) in values {
             lines.append(fish ? "set -gx \(name) \(fishQuote(value));" : "export \(name)=\(shQuote(value))")
@@ -134,8 +142,8 @@ enum CLI {
             fail("usage: labrea exec [--] CMD [ARGS...]")
             return 2
         }
-        try TouchID.authorize("run \(command[0]) with your secrets")
-        let (values, inactive, _) = try activeValues()
+        let context = try TouchID.authorize("run \(command[0]) with your secrets")
+        let (values, inactive, _) = try activeValues(context: context)
         for name in inactive { unsetenv(name) }
         for (name, value) in values { setenv(name, value, 1) }
 

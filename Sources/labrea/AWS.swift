@@ -221,11 +221,10 @@ enum AWS {
         let keys = keyNames(for: profile)
         var values = [(keys.id, keyID), (keys.secret, secret)]
         if let token, !token.isEmpty { values.append((keys.token, token)) }
+        // Vault.set confirms the keychain holds exactly what was written before
+        // returning; decrypting here would need Touch ID in the app.
         for (name, value) in values {
             try Vault.set(name, value: value, activeIfNew: false, profile: profile)
-            guard try Vault.value(name) == value else {
-                throw Problem("read-back of \(name) did not match; ~/.aws files were not changed")
-            }
         }
         if token?.isEmpty ?? true, try Vault.entries().contains(where: { $0.name == keys.token }) {
             try Vault.remove(keys.token)
@@ -336,13 +335,14 @@ enum AWS {
                           + "add the profile in the labrea app, or run `labrea aws import \(profile)`")
         }
 
-        try TouchID.authorize("provide AWS credentials for \(label)")
+        let context = try TouchID.authorize("provide AWS credentials for \(label)")
 
-        guard let id = try Vault.value(p + accessKeyID), let secret = try Vault.value(p + secretAccessKey) else {
+        guard let id = try Vault.value(p + accessKeyID, context: context),
+              let secret = try Vault.value(p + secretAccessKey, context: context) else {
             throw Problem("keychain is missing the value for \(p)\(accessKeyID) or \(p)\(secretAccessKey)")
         }
         var output: [String: Any] = ["Version": 1, "AccessKeyId": id, "SecretAccessKey": secret]
-        if known.contains(p + sessionToken), let token = try Vault.value(p + sessionToken) {
+        if known.contains(p + sessionToken), let token = try Vault.value(p + sessionToken, context: context) {
             output["SessionToken"] = token
         }
         var data = try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])

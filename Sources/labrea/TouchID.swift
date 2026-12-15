@@ -20,14 +20,17 @@ enum TouchID {
     }
 
     /// `reason` completes the system's sentence "labrea is trying to …".
-    static func authorize(_ reason: String) throws {
+    /// Returns the evaluated context; pass it to `Vault.value` so the Secure Enclave
+    /// accepts this approval rather than prompting a second time.
+    @discardableResult
+    static func authorize(_ reason: String) throws -> LAContext {
         #if DEBUG
         // Debug builds only, for automated tests. Release builds (what `make` installs)
         // do not contain this branch. A debug binary also has a different code
         // signature, so the keychain won't hand it items created by the installed app.
         if ProcessInfo.processInfo.environment["LABREA_DEBUG_SKIP_AUTH"] == "1" {
             FileHandle.standardError.write(Data("labrea (debug build): skipping authentication\n".utf8))
-            return
+            return LAContext()
         }
         #endif
         let context = LAContext()
@@ -53,5 +56,6 @@ enum TouchID {
             }
             throw Denied(message: "authentication failed: \(outcome.error?.localizedDescription ?? "denied")")
         }
+        return context
     }
 }

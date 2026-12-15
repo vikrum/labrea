@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 
 struct Entry: Codable, Identifiable, Equatable, Sendable {
     var name: String
@@ -84,7 +85,11 @@ enum Vault {
     static func set(_ name: String, value: String, activeIfNew: Bool = true, profile: String? = nil) throws {
         guard isValidName(name) else { throw Problem.invalidName(name) }
         guard !value.isEmpty else { throw Problem.emptyValue }
-        try Keychain.set(value, for: name)
+        let sealed = try Enclave.seal(value, name: name)
+        try Keychain.setData(sealed, for: name)
+        guard try Keychain.getData(name) == sealed else {
+            throw Problem.unknown("\(name) (the keychain did not keep the stored value)")
+        }
         try mutate { config in
             if let i = config.entries.firstIndex(where: { $0.name == name }) {
                 if let profile {
@@ -113,5 +118,10 @@ enum Vault {
         }
     }
 
-    static func value(_ name: String) throws -> String? { try Keychain.get(name) }
+    /// Decrypts in the Secure Enclave. Pass the LAContext from `TouchID.authorize`
+    /// so the Secure Enclave reuses that approval instead of prompting again.
+    static func value(_ name: String, context: LAContext?) throws -> String? {
+        guard let data = try Keychain.getData(name) else { return nil }
+        return try Enclave.open(data, name: name, context: context)
+    }
 }
