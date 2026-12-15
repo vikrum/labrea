@@ -1,0 +1,124 @@
+#!/bin/zsh
+# Remove entries that look like they hold secrets from a zsh history file,
+# using the same rules as zsh-history-filter.zsh.
+#
+# usage: scrub-zsh-history [-n|--dry-run] [history-file]
+#
+# The history file defaults to $HISTFILE, then ~/.zsh_history. A dry run lists
+# the entries it would remove by line, date, rule and first word only, so the
+# secrets themselves are never printed.
+#
+# Shells keep appending while this runs. The scan works on a snapshot; the
+# file is only replaced under zsh's own lock ($HISTFILE.LOCK), after checking
+# that the snapshot is still an exact prefix of the file, with anything
+# appended since carried over. If zsh rewrote the file in the meantime the
+# scrub aborts and changes nothing.
+
+emulate -R zsh
+setopt no_unset pipe_fail
+export LC_ALL=C          # treat the file as bytes
+umask 077                # temp files hold secrets until removed
+zmodload zsh/datetime zsh/stat
+
+source ${0:A:h}/zsh-history-filter.zsh
+
+prog=${0:t}   # inside a function $0 is the function's name
+usage() { print -r -- "usage: $prog [-n|--dry-run] [history-file]" }
+die()   { print -ru2 -- "$prog: $*"; exit 1 }
+
+dry_run=0
+while (( $# )); do
+  case $1 in
+    -n|--dry-run) dry_run=1; shift ;;
+    -h|--help)    usage; exit 0 ;;
+    --)           shift; break ;;
+    -*)           usage >&2; exit 2 ;;
+    *)            break ;;
+  esac
+done
+(( $# <= 1 )) || { usage >&2; exit 2 }
+
+file=${1:-${HISTFILE:-$HOME/.zsh_history}}
+file=${file:A}
+[[ -f $file ]] || die "no history file at $file"
+
+work=$(mktemp -d "${file:h}/.${file:t}.scrub.XXXXXX") || die "cannot create temp dir"
+lock=$file.LOCK
+have_lock=0
+cleanup() {
+  (( have_lock )) && rm -f -- $lock
+  rm -rf -- $work
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+# --- scan a snapshot -------------------------------------------------------
+cp -p -- $file $work/snap || die "cannot copy $file"
+size=$(zstat +size -- $work/snap)
+
+lines=("${(@f)$(<$work/snap)}")
+kept=() removed=0
+integer i=1 n=$#lines start
+while (( i <= n )); do
+  # zsh stores a multi-line command as lines ending in a backslash.
+  start=$i
+  while (( i < n )) && [[ $lines[i] == *\\ ]]; do (( i++ )); done
+  entry=("${(@)lines[start,i]}")
+  (( i++ ))
+
+  # Command text: drop the `: <time>:<elapsed>;` prefix and the continuations.
+  cmd=${(pj:\n:)${entry[@]%\\}}
+  ts=
+  if [[ $cmd =~ '^: ([0-9]+):[0-9]+;' ]]; then
+    ts=$match[1]
+    cmd=${cmd#*;}
+  fi
+
+  if labrea_hist_secret_rule "$cmd"; then
+    (( removed++ ))
+    if (( dry_run )); then
+      when=${ts:+$(strftime '%Y-%m-%d %H:%M' $ts)}
+      # First word only, cut at `=` so an inline `NAME=secret` shows just NAME.
+      word=${${${(z)cmd}[1]:-?}%%=*}
+      printf '%7d  %-16s  %-10s  %s …\n' $start "${when:--}" $REPLY ${word[1,24]}
+    fi
+  else
+    kept+=("${(@)entry}")
+  fi
+done
+
+if (( removed == 0 )); then
+  print -r -- "nothing to remove from $file"
+  exit 0
+fi
+if (( dry_run )); then
+  print -r -- "would remove $removed entries from $file"
+  exit 0
+fi
+
+if (( $#kept )); then
+  print -rl -- "${(@)kept}" > $work/clean
+else
+  : > $work/clean
+fi || die "cannot write scrubbed copy"
+
+# --- swap it in under zsh's lock -------------------------------------------
+# zsh takes $HISTFILE.LOCK with link(2) and treats a lock older than 10s as
+# stale, so hold it only for the copy-and-rename below.
+print $$ > $work/lock
+for attempt in {1..100}; do
+  ln -- $work/lock $lock 2>/dev/null && { have_lock=1; break }
+  sleep 0.1
+done
+(( have_lock )) || die "history file is locked ($lock); try again"
+
+# (macOS `cmp -n` reports EOF when the shorter file ends at the limit, so
+# compare the file's first $size bytes instead.)
+head -c $size -- $file | cmp -s -- - $work/snap ||
+  die "$file was rewritten during the scrub; nothing changed, run again"
+tail -c +$(( size + 1 )) -- $file >> $work/clean || die "cannot carry over new entries"
+chmod 600 $work/clean
+mv -f -- $work/clean $file || die "cannot replace $file"
+
+rm -f -- $lock; have_lock=0
+print -r -- "removed $removed entries from $file"

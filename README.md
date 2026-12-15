@@ -157,6 +157,23 @@ Ad-hoc signatures change on every build, so after a rebuild macOS asks for the
 login password once per Keychain item. Choose **Always Allow**. A stable identity
 avoids this: `make install SIGN_ID="Apple Development: …"`.
 
+## Shell history
+
+`shell/` keeps secrets typed at the prompt out of `~/.zsh_history`.
+
+- `zsh-history-filter.zsh`: source it from `~/.zshrc`. A command that looks
+  like it holds a secret (`export X_TOKEN=…`, `--password=…`,
+  `Authorization: Bearer …`, `sk-…`, `ghp_…`, `AKIA…`) stays in the session's
+  up-arrow history but is not written to the file. A leading space keeps any
+  command out of history.
+- `scrub-zsh-history [-n] [file]`: removes matching entries already in the
+  file, using the same rules. `-n` lists them by line, date and first word
+  without printing the values. It takes zsh's history lock and aborts if the
+  file is rewritten while it runs.
+
+Matching is by pattern, so a secret with no recognizable name or prefix gets
+through.
+
 ## Development
 
 ```
