@@ -6,6 +6,8 @@ labrea stores API keys, tokens and AWS credentials in the macOS Keychain,
 encrypted to a key in the Mac's Secure Enclave. A menu bar app manages them;
 a CLI exports them into a shell or serves them to AWS tools after Touch ID.
 
+<img width="712" height="760" alt="Screenshot 2026-12-15 at 13 59 32" src="https://github.com/user-attachments/assets/dc22b1f9-7cfc-446d-b600-513ed0ecdd57" />
+
 ## Requirements
 
 - macOS 14+ on Apple silicon or an Intel Mac with a T2 chip
