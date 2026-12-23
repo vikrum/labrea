@@ -1,9 +1,8 @@
 import Foundation
 import LocalAuthentication
 
-/// Requires the user to authenticate before a CLI command runs. Every invocation
-/// asks again: each run is a new process with a fresh LAContext, and the reuse
-/// window is pinned to zero.
+/// Requires fresh authentication whenever called. A matching cached GET can skip
+/// this step. Each call uses a fresh LAContext with the reuse window pinned to zero.
 ///
 /// Uses `.deviceOwnerAuthentication`: Touch ID first, with the system's
 /// "Use Password" fallback for when Touch ID is unavailable (lid closed, sensor

@@ -8,6 +8,7 @@ let package = Package(
         .executableTarget(
             name: "labrea",
             path: "Sources/labrea"
-        )
+        ),
+        .testTarget(name: "labreaTests", dependencies: ["labrea"], path: "tests/labreaTests")
     ]
 )

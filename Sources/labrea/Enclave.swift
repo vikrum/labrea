@@ -80,6 +80,10 @@ enum Enclave {
         }
 
         func open(_ data: Data, name: String) throws -> String {
+            try Enclave.open(data, name: name, using: valueKey(data, name: name))
+        }
+
+        func valueKey(_ data: Data, name: String) throws -> SymmetricKey {
             guard data.starts(with: magic), data.count > magic.count + publicKeyLength + 28 else {
                 throw LabreaError("\(name) is not stored in labrea's encrypted format")
             }
@@ -87,11 +91,14 @@ enum Enclave {
             let ephemeralPublic = Data(body.prefix(publicKeyLength))
             let peer = try P256.KeyAgreement.PublicKey(x963Representation: ephemeralPublic)
             let shared = try key.sharedSecretFromKeyAgreement(with: peer)
-            let box = try AES.GCM.SealedBox(combined: Data(body.dropFirst(publicKeyLength)))
-            let plain = try AES.GCM.open(box, using: Enclave.symmetricKey(shared, ephemeralPublic, name),
-                                         authenticating: Data(name.utf8))
-            return String(decoding: plain, as: UTF8.self)
+            return Enclave.symmetricKey(shared, ephemeralPublic, name)
         }
+    }
+
+    static func open(_ data: Data, name: String, using key: SymmetricKey) throws -> String {
+        let box = try AES.GCM.SealedBox(combined: Data(data.dropFirst(magic.count + publicKeyLength)))
+        let plain = try AES.GCM.open(box, using: key, authenticating: Data(name.utf8))
+        return String(decoding: plain, as: UTF8.self)
     }
 
     private static func symmetricKey(_ shared: SharedSecret, _ ephemeralPublic: Data, _ name: String) -> SymmetricKey {
