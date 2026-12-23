@@ -64,6 +64,7 @@ Approvals aren't reused across commands.
 |---|---|
 | `labrea env [--shell sh\|fish] [--no-unset]` | print `export` lines for checked keys, `unset` lines for unchecked |
 | `labrea exec [--] CMD [ARGS...]` | run `CMD` with checked keys in its environment |
+| `labrea get NAME` | print one value, checked or not |
 | `labrea list` | list keys (`✓` = checked) and AWS profiles |
 | `labrea add NAME` | store or replace a value (hidden prompt, or stdin) |
 | `labrea rm NAME...` | delete keys |
@@ -82,6 +83,19 @@ labrea env --shell fish | source   # fish
 labrea exec -- npm run deploy      # one command only
 pbpaste | labrea add OPENAI_API_KEY
 ```
+
+To give one tool its token without exporting it, uncheck the key and wrap the tool:
+
+```sh
+gh() {
+  local token
+  token=$(labrea get GH_TOKEN) || return
+  GH_TOKEN=$token command gh "$@"
+}
+```
+
+`labrea get` prints the raw value followed by a newline. On failure it prints
+nothing to stdout and exits nonzero.
 
 `labrea env` reflects the current checkmarks each time it runs. Values are
 single-quoted, so special characters pass through unchanged. When reading stdin,

@@ -10,6 +10,7 @@ enum CLI {
           --shell sh|fish           output syntax (default: sh, which works for bash and zsh)
           --no-unset                do not emit `unset` for inactive keys
       labrea exec [--] CMD ...    run CMD with the active keys in its environment
+      labrea get NAME             print the value of NAME, active or not
       labrea list                 list keys (✓ = active)
       labrea add NAME             store a value for NAME (prompted, or read from stdin)
       labrea rm NAME              delete NAME and its value
@@ -38,6 +39,7 @@ enum CLI {
             switch command {
             case "env", "export": return try env(rest)
             case "exec", "run": return try exec(rest)
+            case "get": return try get(rest)
             case "list", "ls": return try list()
             case "add", "set": return try add(rest)
             case "rm", "remove", "delete": return try remove(rest)
@@ -151,6 +153,22 @@ enum CLI {
         execvp(command[0], cArgs)
         fail("\(command[0]): \(String(cString: strerror(errno)))")
         return 127
+    }
+
+    /// Prints one value, whether or not the key is active. Nothing goes to
+    /// stdout on failure, so callers can rely on the exit status.
+    private static func get(_ args: [String]) throws -> Int32 {
+        guard args.count == 1, let name = args.first else {
+            fail("usage: labrea get NAME")
+            return 2
+        }
+        guard try Vault.entries().contains(where: { $0.name == name }) else { throw Vault.Problem.unknown(name) }
+        let decryptor = try Enclave.Decryptor(context: TouchID.authorize("reveal the secret \(name)"))
+        guard let value = try Vault.value(name, using: decryptor) else {
+            throw LabreaError("\(name): no value in keychain")
+        }
+        print(value)
+        return 0
     }
 
     // MARK: management
