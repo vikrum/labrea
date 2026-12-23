@@ -1,6 +1,6 @@
 # Security regression test plan
 
-Use this checklist when changing secret storage, authentication, CLI output, AWS integration, or packaging. These are test specifications. The Swift package has no test target yet, and no results are recorded here.
+Use this checklist when changing secret storage, authentication, CLI output, AWS integration, or packaging. These are test specifications. Run `swift test` for cache unit tests. No manual results are recorded here.
 
 ## Setup and evidence
 
@@ -10,7 +10,7 @@ Use this checklist when changing secret storage, authentication, CLI output, AWS
 - Compare values in memory. Capture stdout and stderr separately. Record the case ID, revision, macOS version, build type, and pass, fail, or skipped status. Report only the failed assertion, never the values or raw command output.
 - After each run, remove only the test fixtures and discard the disposable account when finished.
 
-Run the automated cases on changes once a harness exists. Use storage doubles for failure injection. Run hardware and release checks against the actual release candidate before shipping. Record skipped checks separately from passes.
+Run `swift test` on changes and keep caching off for manual checks unless a case specifies otherwise. Use storage doubles for failure injection. Run hardware and release checks against the actual release candidate before shipping. Record skipped checks separately from passes.
 
 ## 1. Authentication and cancellation
 
@@ -20,6 +20,21 @@ Run the automated cases on changes once a harness exists. Use storage doubles fo
 2. **AUTH-02 — Cancel reads.** Cancel `list`, `aws --profile NAME`, and `exec` individually. Expect exit 1 and empty stdout each time. Use a test child that creates a marker file and verify the file remains absent.
 3. **AUTH-03 — Cancel writes.** Snapshot the fixture entries, ciphertext, config, and AWS files. Cancel valid requests to add, replace, remove, toggle, import, and remove an AWS profile. After each cancellation, expect exit 1 and an unchanged snapshot.
 4. **AUTH-04 — Fallback and denial.** Approve a read with the login password when Touch ID is unavailable. Verify the requested value. Repeat with authentication unavailable or denied and verify exit 1 with no values released.
+
+### GET request caching
+
+**Release checks** · [GetScope.swift](../Sources/labrea/GetScope.swift) · [RequestCache.swift](../Sources/labrea/RequestCache.swift) · [Unit tests](../tests/labreaTests/RequestCacheTests.swift)
+
+Run the hardened menu bar app and its matching CLI. Use a synthetic, unchecked
+`GH_TOKEN` and the [README wrapper](../README.md#reusing-an-approval-with-gh)
+in zsh. Put a local stub named `gh` first on `PATH`. Have it check its environment
+and record only whether it ran and the token matched. Disable shell tracing.
+
+1. **CACHE-01 — Defaults and cancellation.** With fresh preferences, verify **Cache requests** is off and **15 minutes** is selected. Run the wrapper twice and expect two prompts. Enable caching and cancel the next request. The stub must not run. Retry and verify the prompt names the secret, duration, requesting shell executable and shell PID.
+2. **CACHE-02 — Same shell.** Approve `gh pr list`, then run `gh issue list`. Expect the stub to receive the token both times with one prompt total. Verify `GH_TOKEN` remains unset in the parent shell. Run `labrea get GH_TOKEN >/dev/null` in that shell and expect success without another prompt.
+3. **CACHE-03 — Isolation.** With a valid approval, repeat the wrapper in a new shell and request another key in the original shell. Both must prompt. Verify `env`, `exec` and `aws --profile NAME` still prompt individually.
+4. **CACHE-04 — Invalidation.** Start each check with a cached GET. Replace the secret, change the duration, toggle caching off and on, or restart the app. Each action must cause the next GET to prompt. Verify preferences survive restart. With the app quit, two successive GETs must each prompt.
+5. **CACHE-05 — Fixed expiry.** Select **15 minutes** and approve a GET. Repeat after 14 minutes and expect no prompt. Repeat after 16 minutes from the original approval and expect a new prompt. The unit tests check the exact boundary for all three durations.
 
 ## 2. Encryption and integrity
 

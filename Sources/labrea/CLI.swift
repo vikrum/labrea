@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum CLI {
@@ -22,7 +23,8 @@ enum CLI {
       labrea app                  open the menu bar app
       labrea help                 show this help
 
-    Every command except help and app asks for Touch ID (or your password) each time it runs.
+    Commands except help and app require Touch ID or your password.
+    Settings can enable temporary reuse for matching get requests only.
 
     AWS: `labrea aws import s3` stores the [s3] keys as S3_AWS_ACCESS_KEY_ID etc., sets
     `credential_process = labrea aws --profile s3` in ~/.aws/config, and deletes the keys
@@ -163,9 +165,28 @@ enum CLI {
             return 2
         }
         guard try Vault.entries().contains(where: { $0.name == name }) else { throw Vault.Problem.unknown(name) }
-        let decryptor = try Enclave.Decryptor(context: TouchID.authorize("reveal the secret \(name)"))
-        guard let value = try Vault.value(name, using: decryptor) else {
+        guard let data = try Keychain.getData(name) else {
             throw LabreaError("\(name): no value in keychain")
+        }
+        let scope = GetScope.current()
+        let digest = scope?.digest(name: name, ciphertext: data)
+        let reply = digest.flatMap(CacheSocket.exchange)
+        if let reply, reply.count == 32, scope?.stillCurrent == true,
+           let value = try? Enclave.open(data, name: name, using: SymmetricKey(data: reply)) {
+            print(value)
+            return 0
+        }
+
+        let duration = scope?.stillCurrent == true ? reply.flatMap(CacheDuration.init(ticket:)) : nil
+        var reason = "reveal the secret \(name)"
+        if let duration, let scope {
+            reason = "cache access to \(name) for \(duration.label) for \(scope.command.path) in shell PID \(scope.shell.pid)"
+        }
+        let decryptor = try Enclave.Decryptor(context: TouchID.authorize(reason))
+        let key = try decryptor.valueKey(data, name: name)
+        let value = try Enclave.open(data, name: name, using: key)
+        if duration != nil, let digest, let reply, scope?.stillCurrent == true {
+            _ = CacheSocket.exchange(digest + reply + key.withUnsafeBytes { Data($0) })
         }
         print(value)
         return 0

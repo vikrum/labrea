@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        CacheSettings.restore()
         // Accessory apps show no menu bar, but key equivalents still route through
         // the main menu: without it ⌘V, ⌘C, ⌘W and ⌘Q do nothing in the window.
         NSApp.mainMenu = Self.makeMainMenu()
@@ -235,7 +236,7 @@ struct MainView: View {
     @Environment(VaultModel.self) private var model
     @State private var tab = Tab.environment
 
-    private enum Tab { case environment, aws }
+    private enum Tab { case environment, aws, settings }
 
     private static let loadCommand = #"eval "$(labrea env)""#
 
@@ -248,6 +249,9 @@ struct MainView: View {
                 AWSTab()
                     .tabItem { Text("AWS") }
                     .tag(Tab.aws)
+                CacheSettings()
+                    .tabItem { Text("Settings") }
+                    .tag(Tab.settings)
             }
             .padding(12)
 
@@ -701,5 +705,34 @@ struct AWSTab: View {
             clear()
             showForm = false
         }
+    }
+}
+
+private struct CacheSettings: View {
+    private static let enabledKey = "cacheRequests"
+    private static let durationKey = "cacheDuration"
+    @AppStorage(CacheSettings.enabledKey) private var enabled = false
+    @AppStorage(CacheSettings.durationKey) private var duration = CacheDuration.minutes15
+
+    static func restore() {
+        let defaults = UserDefaults.standard
+        let duration = CacheDuration(rawValue: defaults.integer(forKey: durationKey)) ?? .minutes15
+        CacheServer.shared.configure(defaults.bool(forKey: enabledKey) ? duration : nil)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Cache requests", isOn: $enabled)
+                Picker("Cache for", selection: $duration) {
+                    ForEach(CacheDuration.allCases, id: \.self) { Text($0.label) }
+                }
+                .disabled(!enabled)
+            } footer: {
+                Text("After you approve labrea get, the same command in the same shell can read that secret again without Touch ID. The timer starts at approval. Changing these settings or quitting labrea clears the cache.")
+            }
+        }
+        .formStyle(.grouped)
+        .onChange(of: enabled ? duration : nil) { _, choice in CacheServer.shared.configure(choice) }
     }
 }

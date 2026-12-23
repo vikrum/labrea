@@ -53,12 +53,18 @@ pencil replaces a profile's keys; an empty session token removes the stored one.
 The trash deletes the keys and the `credential_process` line. Profiles still in
 `~/.aws/credentials` are listed with **Move into labrea**.
 
+**Settings tab.** **Cache requests** is off by default. Enable it to reuse an
+approved `labrea get NAME` for **15 minutes** (default), **1 hour**, or **12 hours**
+while the menu bar app runs. Hits never extend the timer. Changing the setting
+or duration, or quitting the app, clears all cached keys. See the
+[GitHub CLI example](#reusing-an-approval-with-gh) for how this works in zsh.
+
 **Footer.** Copy the load command, toggle **Open at login**, **Quit**.
 
 ## The CLI
 
 Every command except `help` and `app` requires Touch ID or the login password.
-Approvals aren't reused across commands.
+Only matching `get` requests can reuse an approval when caching is enabled.
 
 | Command | Action |
 |---|---|
@@ -84,7 +90,18 @@ labrea exec -- npm run deploy      # one command only
 pbpaste | labrea add OPENAI_API_KEY
 ```
 
-To give one tool its token without exporting it, uncheck the key and wrap the tool:
+`labrea get` prints the raw value followed by a newline. On failure it prints
+nothing to stdout and exits nonzero.
+
+`labrea env` reflects the current checkmarks each time it runs. Values are
+single-quoted, so special characters pass through unchanged. When reading stdin,
+`add` strips one trailing newline.
+
+### Reusing an approval with gh
+
+Uncheck `GH_TOKEN` in **Environment** so `labrea env` leaves it out of future
+exports. If you already exported it, run `unset GH_TOKEN` in the current shell.
+Add this function to `~/.zshrc` or source it from your existing `gh.sh` file.
 
 ```sh
 gh() {
@@ -94,12 +111,24 @@ gh() {
 }
 ```
 
-`labrea get` prints the raw value followed by a newline. On failure it prints
-nothing to stdout and exits nonzero.
+Enable **Settings → Cache requests** and select **15 minutes**. With the menu
+bar app running, try these commands in the same zsh session.
 
-`labrea env` reflects the current checkmarks each time it runs. Values are
-single-quoted, so special characters pass through unchanged. When reading stdin,
-`add` strips one trailing newline.
+```sh
+gh pr list     # Approve access to GH_TOKEN
+gh pr view 42  # Reuses the approval within 15 minutes of the first call
+gh issue list  # Still uses the original deadline
+```
+
+The wrapper passes the token to each `gh` invocation without exporting it to
+the rest of your shell. Cancelling the prompt stops the function before it
+runs `gh`.
+
+**The approval applies to this shell.** zsh runs `labrea get GH_TOKEN` before
+it starts `gh`. A direct `labrea get GH_TOKEN` or another function making the
+same request in that shell can also read the token without a prompt. A new
+shell or a different secret needs fresh approval. Leave caching off if you
+don't trust everything that can run in the shell.
 
 ## AWS
 
@@ -125,8 +154,7 @@ and `<PROFILE>_AWS_SESSION_TOKEN` (uppercased; other characters become `_`; no
 prefix for `default`). `labrea env` doesn't export them.
 
 Notes:
-- Every credential request prompts: once per AWS CLI invocation, at least once
-  per SDK-based process.
+- Each `labrea aws --profile NAME` invocation prompts, even with **Cache requests** enabled.
 - Keys in `~/.aws/credentials` take precedence over `credential_process`.
 - Stored session tokens are served as is; replace them when they expire.
 
@@ -141,12 +169,31 @@ Notes:
 - Without a password prompt, only the labrea binary can read its Keychain items.
 - Release builds use the hardened runtime, which blocks `DYLD_INSERT_LIBRARIES` injection.
 
+**GET cache scope**
+
+- The app keeps the individual value's AES key in memory. The CLI still reads
+  and authenticates the current ciphertext on every hit. A replacement needs
+  fresh approval. The cache never holds the Secure Enclave key or an LAContext.
+- The SHA-256 lookup includes the user, config path, variable name, ciphertext,
+  requesting executable and shell paths and file identities, and shell PID and
+  start time down to microseconds. The command may restart under the same shell.
+- Both ends of the local socket check the peer's audit token, user, login
+  session, hardened runtime and matching code signature hash. If the app is
+  unavailable or the caller cannot be identified, GET prompts normally.
+
 **Limits**
 - Approving a prompt releases the values that command asked for, including when
   another process started it.
+- For a direct shell invocation, the shell is the requester. For a program
+  invoking `labrea get`, labrea checks the program and its immediate shell
+  parent. Scripts using the same interpreter under that shell can share an
+  approval. Arguments and script contents are outside the cache identity.
+- Only `get` consults or populates the cache. Commands such as `env`, `exec`
+  and `aws` still require fresh authentication.
 - Exported values are ordinary environment variables.
-- The app requires no authentication. Anyone at the unlocked Mac can change or
-  delete keys, but can't view them.
+- Anyone at the unlocked Mac can change settings or edit and delete keys
+  through the app. The UI never displays stored values. Anyone with access
+  to a shell with a matching approval can read the value through the CLI.
 - Values are tied to this Mac's Secure Enclave. They're lost if you move to
   another Mac, erase this one, or delete the `labrea-enclave` Keychain item.
 
@@ -159,6 +206,8 @@ labrea is provided as is, without warranty, and hasn't been independently audite
 | Encrypted values | login Keychain, service `labrea`, account = key name |
 | Secure Enclave key handle | login Keychain, service `labrea-enclave`, account `key-v1` |
 | Names, checkmarks, profile tags | `~/Library/Application Support/labrea/config.json` (0600) |
+| Cache preference and duration | macOS user defaults for the app |
+| Cached per-value decryption keys | menu bar app memory only |
 | AWS wiring | `credential_process` lines in `~/.aws/config` |
 
 Each stored value is a 4-byte format marker, a one-time P-256 public key, and
@@ -206,9 +255,13 @@ Sources/labrea/
   Enclave.swift    Secure Enclave key, encryption
   Keychain.swift   Keychain storage
   TouchID.swift    authentication
+  GetScope.swift   GET caller and shell identity
+  RequestCache.swift  in-memory GET keys and local socket
 ```
 
-- `swift build` produces an unhardened debug binary.
+- `swift build` produces an unhardened debug binary. Cache access requires
+  the hardened app build.
+- `swift test` checks GET cache lifetime, invalidation, and caller identity.
 - `zsh -f tests/zsh-history.zsh` checks the filter and scrubber using temporary
   history files and isolated zsh sessions.
 - `LABREA_CONFIG_DIR`, `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE`
